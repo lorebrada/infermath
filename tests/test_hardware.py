@@ -2,8 +2,10 @@ import pytest
 
 from infermath.hardware import (
     ACCELERATORS,
+    B200,
     H100_SXM,
     MI300X,
+    MI355X,
     UnsupportedPrecision,
     bytes_per_element,
     get_accelerator,
@@ -24,6 +26,10 @@ def test_datasheet_values():
     assert H100_SXM.memory_bandwidth == pytest.approx(3.35e12)
     assert MI300X.peak_flops("bf16") == pytest.approx(1307.4e12)
     assert MI300X.memory_bytes == pytest.approx(192e9)
+    assert B200.peak_flops("fp4") == pytest.approx(9000e12)
+    assert B200.memory_bandwidth == pytest.approx(7.7e12)
+    assert MI355X.peak_flops("bf16") == pytest.approx(2516.6e12)
+    assert MI355X.memory_bytes == pytest.approx(288e9)
 
 
 def test_every_accelerator_has_bf16_and_a_source():

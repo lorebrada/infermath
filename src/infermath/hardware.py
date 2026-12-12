@@ -123,8 +123,51 @@ MI300X = Accelerator(
     ),
 )
 
+# Blackwell, like Hopper, is printed with sparsity. NVIDIA's own pages give
+# board totals for eight GPUs (36 PFLOP/s BF16 sparse for HGX B200, so 2.25 dense
+# per GPU); the per-GPU table is from Lenovo's product guide for the same board.
+_B200_SPARSE = {
+    "bf16": 4500 * TFLOPS,
+    "fp16": 4500 * TFLOPS,
+    "fp8": 9000 * TFLOPS,
+    "fp4": 18000 * TFLOPS,
+}
+
+B200 = Accelerator(
+    key="b200",
+    name="NVIDIA B200 (HGX)",
+    memory_bytes=180 * GB,
+    memory_bandwidth=7.7 * TB,
+    dense_flops=_halved(_B200_SPARSE),
+    datasheet_sparse_flops=_B200_SPARSE,
+    source="https://lenovopress.lenovo.com/lp2226.pdf",
+)
+
+MI355X = Accelerator(
+    key="mi355x",
+    name="AMD Instinct MI355X",
+    memory_bytes=288 * GB,
+    memory_bandwidth=8 * TB,
+    dense_flops={
+        "bf16": 2516.6 * TFLOPS,
+        "fp16": 2516.6 * TFLOPS,
+        "fp8": 5033.2 * TFLOPS,
+        "fp4": 10066.3 * TFLOPS,
+    },
+    datasheet_sparse_flops={
+        "bf16": 5033.2 * TFLOPS,
+        "fp16": 5033.2 * TFLOPS,
+        "fp8": 10066.4 * TFLOPS,
+        "fp4": 20132.6 * TFLOPS,
+    },
+    source=(
+        "https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/"
+        "product-briefs/amd-instinct-mi355x-gpu-brochure.pdf"
+    ),
+)
+
 ACCELERATORS: Mapping[str, Accelerator] = {
-    a.key: a for a in (A100_SXM_80GB, H100_SXM, H200_SXM, MI300X)
+    a.key: a for a in (A100_SXM_80GB, H100_SXM, H200_SXM, MI300X, B200, MI355X)
 }
 
 

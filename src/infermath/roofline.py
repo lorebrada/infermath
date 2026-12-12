@@ -39,6 +39,36 @@ def critical_batch(acc: Accelerator, dtype: str = "bf16") -> float:
     return acc.peak_flops(dtype) * bytes_per_element(dtype) / (2.0 * acc.memory_bandwidth)
 
 
+def model_critical_batch(acc: Accelerator, model: Transformer, dtype: str = "bf16") -> int:
+    """The smallest batch at which a decode step of ``model`` is compute-bound,
+    KV-cache traffic and attention ignored.
+
+    For a dense model this is [`critical_batch`] rounded up. For a mixture of
+    experts it is much larger: each extra sequence adds compute for only its
+    active experts, but up to the point where every expert is in use it also
+    adds weight traffic, so the memory time keeps growing with the batch.
+    """
+    per_token = model.linear_flops_per_token()
+
+    def compute_bound(b: int) -> bool:
+        compute = b * per_token / acc.peak_flops(dtype)
+        return compute >= model.weight_bytes_read(b, dtype) / acc.memory_bandwidth
+
+    hi = 1
+    while not compute_bound(hi):
+        hi *= 2
+        if hi > 1 << 30:
+            raise ValueError("never compute-bound")
+    lo = hi // 2
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if compute_bound(mid):
+            hi = mid
+        else:
+            lo = mid
+    return hi
+
+
 @dataclass(frozen=True)
 class DecodeStep:
     batch: int
@@ -83,7 +113,8 @@ def decode_step(
 
     ``context`` is the number of cached tokens each sequence attends to. The
     weight traffic counts the matmul weights: the embedding table is only read
-    one row per token, which is negligible. With
+    one row per token, which is negligible. For a mixture of experts it counts
+    the experts the batch is expected to use (see ``MoE.expected_experts``). With
     tensor parallelism over ``tp`` devices, weights, KV cache and FLOPs are
     split evenly and the time of the communication between devices is ignored.
     """
@@ -91,7 +122,7 @@ def decode_step(
         raise ValueError("batch and tp must be at least 1 and context non-negative")
     kv_dtype = kv_dtype or dtype
     flops = batch * (model.linear_flops_per_token() + model.attention_flops_per_token(context))
-    weight_bytes = model.matmul_params * bytes_per_element(dtype)
+    weight_bytes = model.weight_bytes_read(batch, dtype)
     kv_bytes = batch * context * model.kv_bytes_per_token(kv_dtype)
     compute_time = flops / (tp * acc.peak_flops(dtype))
     memory_time = (weight_bytes + kv_bytes) / (tp * acc.memory_bandwidth)

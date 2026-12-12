@@ -16,13 +16,21 @@ def test_gpus(capsys):
 def test_models(capsys):
     code, out, _ = run(capsys, "models")
     assert code == 0
-    assert "llama-3.1-70b" in out and "70.55 B" in out and "320 KiB" in out
+    assert "llama-3.1-70b" in out and "70.55 B" in out and "320.0 KiB" in out
+    assert "deepseek-v3" in out and "37.55 B" in out and "MLA, 128 heads" in out
 
 
 def test_bstar(capsys):
     code, out, _ = run(capsys, "bstar", "--gpu", "mi300x")
     assert code == 0
     assert "bf16  critical batch = 246.7" in out
+
+
+def test_bstar_for_a_mixture_of_experts(capsys):
+    args = ["bstar", "--gpu", "h200-sxm", "--model", "mixtral-8x7b", "--dtype", "fp8"]
+    code, out, _ = run(capsys, *args)
+    assert code == 0
+    assert "compute-bound from batch 754" in out
 
 
 def test_kv(capsys):

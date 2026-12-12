@@ -10,7 +10,7 @@ from .cost import cost_per_million_tokens
 from .hardware import ACCELERATORS, UnsupportedPrecision, get_accelerator
 from .kvcache import kv_cache_bytes, max_batch, max_cached_tokens
 from .models import MODELS, get_model
-from .roofline import critical_batch, decode_step, prefill_time
+from .roofline import critical_batch, decode_step, model_critical_batch, prefill_time
 
 
 def _gib(n: float) -> str:
@@ -32,16 +32,21 @@ def _table(rows: list[list[str]]) -> str:
 
 
 def cmd_gpus(_: argparse.Namespace) -> str:
-    rows = [["key", "memory", "bandwidth", "bf16 dense", "fp8 dense", "B* (bf16)"]]
+    rows = [["key", "memory", "bandwidth", "bf16 dense", "fp8 dense", "fp4 dense", "B* (bf16)"]]
     for a in ACCELERATORS.values():
-        fp8 = a.dense_flops.get("fp8")
+
+        def peak(dtype: str, acc: object = a) -> str:
+            v = acc.dense_flops.get(dtype)  # type: ignore[attr-defined]
+            return f"{v / 1e12:,.1f} TFLOP/s" if v else "-"
+
         rows.append(
             [
                 a.key,
                 f"{a.memory_bytes / 1e9:.0f} GB",
                 f"{a.memory_bandwidth / 1e12:.2f} TB/s",
-                f"{a.peak_flops('bf16') / 1e12:,.1f} TFLOP/s",
-                f"{fp8 / 1e12:,.1f} TFLOP/s" if fp8 else "-",
+                peak("bf16"),
+                peak("fp8"),
+                peak("fp4"),
                 f"{critical_batch(a, 'bf16'):.1f}",
             ]
         )
@@ -49,15 +54,20 @@ def cmd_gpus(_: argparse.Namespace) -> str:
 
 
 def cmd_models(_: argparse.Namespace) -> str:
-    rows = [["key", "params", "layers", "heads/kv", "KV per token (bf16)"]]
+    rows = [["key", "params", "active", "layers", "attention", "KV per token (bf16)"]]
     for m in MODELS.values():
+        if m.mla is not None:
+            attention = f"MLA, {m.n_heads} heads"
+        else:
+            attention = f"{m.n_heads}/{m.n_kv_heads} heads"
         rows.append(
             [
                 m.key,
                 f"{m.params / 1e9:.2f} B",
+                f"{m.active_params / 1e9:.2f} B",
                 str(m.n_layers),
-                f"{m.n_heads}/{m.n_kv_heads}",
-                f"{m.kv_bytes_per_token('bf16') / 1024:,.0f} KiB",
+                attention,
+                f"{m.kv_bytes_per_token('bf16') / 1024:,.1f} KiB",
             ]
         )
     return _table(rows)
@@ -68,6 +78,10 @@ def cmd_bstar(args: argparse.Namespace) -> str:
     lines = [f"{acc.name}"]
     for dtype in acc.dense_flops:
         lines.append(f"  {dtype:5} critical batch = {critical_batch(acc, dtype):.1f}")
+    if args.model:
+        m = get_model(args.model)
+        b = model_critical_batch(acc, m, args.dtype)
+        lines.append(f"  {m.name}, {args.dtype}: compute-bound from batch {b:,}")
     return "\n".join(lines)
 
 
@@ -82,11 +96,12 @@ def cmd_kv(args: argparse.Namespace) -> str:
     ]
     if args.gpu:
         acc = get_accelerator(args.gpu)
-        tokens = max_cached_tokens(acc, m, tp=args.tp, kv_dtype=args.dtype)
-        seqs = max_batch(acc, m, args.context, tp=args.tp, kv_dtype=args.dtype)
+        w = args.weight_dtype
+        tokens = max_cached_tokens(acc, m, tp=args.tp, weight_dtype=w, kv_dtype=args.dtype)
+        seqs = max_batch(acc, m, args.context, tp=args.tp, weight_dtype=w, kv_dtype=args.dtype)
         out.append(
             f"  fits on {args.tp} x {acc.key}: {tokens:,} tokens, "
-            f"{seqs} sequences of {args.context:,} (bf16 weights, 90% of memory)"
+            f"{seqs} sequences of {args.context:,} ({w} weights, 90% of memory)"
         )
     return "\n".join(out)
 
@@ -129,13 +144,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     b = sub.add_parser("bstar", help="critical batch size for each precision")
     b.add_argument("--gpu", required=True, choices=list(ACCELERATORS))
+    b.add_argument("--model", choices=list(MODELS), help="also the batch for this model")
+    b.add_argument("--dtype", default="bf16")
     b.set_defaults(func=cmd_bstar)
 
     k = sub.add_parser("kv", help="KV-cache size, and how much fits on a GPU")
     k.add_argument("--model", required=True, choices=list(MODELS))
     k.add_argument("--context", type=int, required=True)
     k.add_argument("--batch", type=int, default=1)
-    k.add_argument("--dtype", default="bf16")
+    k.add_argument("--dtype", default="bf16", help="KV-cache precision")
+    k.add_argument("--weight-dtype", default="bf16")
     k.add_argument("--gpu", choices=list(ACCELERATORS))
     k.add_argument("--tp", type=int, default=1)
     k.set_defaults(func=cmd_kv)

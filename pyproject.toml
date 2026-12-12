@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "infermath"
-version = "0.1.0"
+version = "0.2.0"
 description = "Back-of-the-envelope LLM inference math: roofline, critical batch size, KV-cache sizing and cost per token."
 readme = "README.md"
 license = "MIT"
